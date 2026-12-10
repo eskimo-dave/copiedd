@@ -22,9 +22,8 @@ and `gzip xz-utils zstd bzip2` only for the compression formats you use.
 
 ## Install
 
-    sudo make install          # /usr/bin/copiedd + polkit policy + desktop entry
+    sudo apt install ~/Downloads/copiedd_0.1.0-1_amd64.deb
 
-The polkit policy only applies to `/usr/bin/copiedd`. Running straight from `target/release/` still works; you just get the generic pkexec prompt.
 
 ## How it works
 
