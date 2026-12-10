@@ -26,7 +26,7 @@ impl Mode {
 
     pub fn description(self) -> &'static str {
         match self {
-            Mode::Write => "Write an ISO/IMG file to a drive (like Rufus in DD mode)",
+            Mode::Write => "Write an ISO/IMG file to a drive",
             Mode::Backup => "Read a drive into an image file, optionally compressed",
             Mode::Restore => "Write a backup image (plain or compressed) back to a drive",
             Mode::Clone => "Copy one drive directly onto another drive",
