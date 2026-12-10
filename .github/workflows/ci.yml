@@ -13,7 +13,7 @@ jobs:
     # Oldest LTS runner we can use, so the resulting binary runs on older Debian/Ubuntu too.
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install build dependencies
         run: |
           sudo apt-get update
