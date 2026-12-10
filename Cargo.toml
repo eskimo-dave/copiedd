@@ -1,0 +1,34 @@
+[package]
+name = "copiedd"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+description = "A Simple GUI for dd with backup, restore and clone"
+license = "MIT"
+
+[dependencies]
+eframe = { version = "0.32", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rfd = "0.15"
+libc = "0.2"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
+
+[package.metadata.deb]
+maintainer = "David Ratten david.ratten@gmail.com"
+copyright = "2026, David Ratten"
+section = "utils"
+priority = "optional"
+depends = "$auto, pkexec | policykit-1, util-linux, coreutils"
+recommends = "xdg-desktop-portal, gzip, xz-utils, zstd, bzip2"
+extended-description = "Simple GUI for dd with backup, restore and clone. Disk access is requested through polkit (pkexec) only when an operation starts."
+assets = [
+  ["target/release/copiedd", "usr/bin/", "755"],
+  ["packaging/org.copiedd.policy", "usr/share/polkit-1/actions/", "644"],
+  ["packaging/copiedd.desktop", "usr/share/applications/", "644"],
+]

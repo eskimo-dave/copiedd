@@ -1,0 +1,13 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Debug copiedd (GUI)",
+      "type": "lldb",
+      "request": "launch",
+      "cargo": { "args": ["build", "--bin=copiedd"] },
+      "args": [],
+      "cwd": "${workspaceFolder}"
+    }
+  ]
+}

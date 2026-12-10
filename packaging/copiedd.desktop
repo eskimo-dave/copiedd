@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=copiedd
+GenericName=Disk Image Writer
+Comment=Write, back up, restore and clone drives with dd
+Exec=copiedd
+Icon=drive-removable-media-usb
+Terminal=false
+Categories=System;Utility;
+StartupWMClass=copiedd
