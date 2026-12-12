@@ -1,4 +1,4 @@
-//! The simple v1 window.
+//! The Rufus-style window.
 
 use crate::ddopts::{parse_size, DdOptions, FlagDef, NumOpt, Plumbing, Status, CONV, IFLAG, OFLAG};
 use crate::devices::{self, Drive};
@@ -12,6 +12,26 @@ use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
+
+// The options people reach for most often (bootable USB, clones, image backups).
+// They are shown in "Common dd options"; everything else stays under "advanced".
+const COMMON_CONV: &[&str] = &["fsync", "noerror", "sync", "notrunc", "sparse"];
+const COMMON_IFLAG: &[&str] = &["fullblock"];
+const COMMON_OFLAG: &[&str] = &["direct"];
+
+/// Longer tooltips for the common options.
+fn common_tip(group: &str, name: &str) -> Option<&'static str> {
+    Some(match (group, name) {
+        ("conv", "fsync") => "Flush data and metadata to the drive before dd exits, so it is safe to unplug afterwards",
+        ("conv", "noerror") => "Keep going after a read error instead of stopping. Errors are hidden and the copy may be damaged; for a failing drive ddrescue is the better tool",
+        ("conv", "sync") => "Pad short input blocks with zeros so data stays aligned. Normally used together with noerror",
+        ("conv", "notrunc") => "Do not truncate the output file; for overwriting part of an existing file (use with seek)",
+        ("conv", "sparse") => "Skip writing all-zero blocks; saves space when the output is an image file",
+        ("iflag", "fullblock") => "Wait for a full input block on every read. Needed with count= or when reading from a pipe (added automatically for compressed images)",
+        ("oflag", "direct") => "Bypass the page cache so the progress bar is accurate and there is no long flush at the end",
+        _ => return None,
+    })
+}
 
 enum Msg {
     Event(Event),
@@ -760,6 +780,9 @@ impl App {
             }
         }
 
+        Self::section(ui, "Common dd options");
+        self.ui_common_options(ui);
+
         ui.add_space(6.0);
         egui::CollapsingHeader::new(RichText::new("Show advanced dd options").strong())
             .default_open(false)
@@ -782,21 +805,30 @@ impl App {
     fn flag_grid(
         ui: &mut egui::Ui,
         id: &str,
+        group: &str,
         defs: &[FlagDef],
         vals: &mut [bool],
+        cols: usize,
+        show: impl Fn(&str) -> bool,
     ) -> Option<(usize, bool)> {
         let mut changed = None;
         egui::Grid::new(id)
-            .num_columns(4)
+            .num_columns(cols)
             .spacing([18.0, 4.0])
             .show(ui, |ui| {
+                let mut n = 0;
                 for (i, d) in defs.iter().enumerate() {
+                    if !show(d.name) {
+                        continue;
+                    }
                     let mut v = vals[i];
-                    if ui.checkbox(&mut v, d.name).on_hover_text(d.help).changed() {
+                    let tip = common_tip(group, d.name).unwrap_or(d.help);
+                    if ui.checkbox(&mut v, d.name).on_hover_text(tip).changed() {
                         vals[i] = v;
                         changed = Some((i, v));
                     }
-                    if (i + 1) % 4 == 0 {
+                    n += 1;
+                    if n % cols == 0 {
                         ui.end_row();
                     }
                 }
@@ -804,77 +836,69 @@ impl App {
         changed
     }
 
-    fn ui_dd_options(&mut self, ui: &mut egui::Ui) {
+    fn ui_common_options(&mut self, ui: &mut egui::Ui) {
         ui.label(
             RichText::new("Hover over an option for its description.")
                 .small()
                 .weak(),
         );
         let o = &mut self.opts;
-        egui::Grid::new("dd_nums")
-            .num_columns(2)
+        egui::Grid::new("common_nums")
+            .num_columns(4)
             .spacing([14.0, 5.0])
             .show(ui, |ui| {
                 Self::num_row(
                     ui,
                     "bs",
-                    "read and write up to BYTES bytes at a time; overrides ibs and obs",
+                    "block size: bytes read and written at a time (4M-64M is typical for drives)",
                     &mut o.bs,
                 );
-                ui.end_row();
                 Self::num_row(
                     ui,
-                    "ibs",
-                    "read up to BYTES bytes at a time (default: 512)",
-                    &mut o.ibs,
+                    "count",
+                    "copy only N input blocks (e.g. the first 1 MiB with bs=1M count=1)",
+                    &mut o.count,
                 );
-                ui.end_row();
-                Self::num_row(
-                    ui,
-                    "obs",
-                    "write BYTES bytes at a time (default: 512)",
-                    &mut o.obs,
-                );
-                ui.end_row();
-                Self::num_row(
-                    ui,
-                    "cbs",
-                    "convert BYTES bytes at a time (for conv=block/unblock)",
-                    &mut o.cbs,
-                );
-                ui.end_row();
-                Self::num_row(ui, "count", "copy only N input blocks", &mut o.count);
                 ui.end_row();
                 Self::num_row(
                     ui,
                     "skip",
-                    "skip N ibs-sized blocks at start of input",
+                    "skip N blocks at the start of the input",
                     &mut o.skip,
                 );
-                ui.end_row();
                 Self::num_row(
                     ui,
                     "seek",
-                    "skip N obs-sized blocks at start of output",
+                    "skip N blocks at the start of the output",
                     &mut o.seek,
                 );
                 ui.end_row();
             });
 
-        ui.add_space(6.0);
-        ui.label(RichText::new("conv=").strong());
-        if let Some((i, on)) = Self::flag_grid(ui, "dd_conv", CONV, &mut o.conv) {
-            o.after_conv_change(i, on);
-        }
         ui.add_space(4.0);
-        ui.label(RichText::new("iflag=").strong());
-        Self::flag_grid(ui, "dd_iflag", IFLAG, &mut o.iflag);
-        ui.add_space(4.0);
-        ui.label(RichText::new("oflag=").strong());
-        Self::flag_grid(ui, "dd_oflag", OFLAG, &mut o.oflag);
-        ui.add_space(4.0);
-        ui.label(RichText::new("status=").strong());
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new("conv=").strong());
+            if let Some((i, on)) =
+                Self::flag_grid(ui, "common_conv", "conv", CONV, &mut o.conv, 5, |n| {
+                    COMMON_CONV.contains(&n)
+                })
+            {
+                o.after_conv_change(i, on);
+            }
+        });
         ui.horizontal(|ui| {
+            ui.label(RichText::new("iflag=").strong());
+            Self::flag_grid(ui, "common_iflag", "iflag", IFLAG, &mut o.iflag, 1, |n| {
+                COMMON_IFLAG.contains(&n)
+            });
+            ui.add_space(16.0);
+            ui.label(RichText::new("oflag=").strong());
+            Self::flag_grid(ui, "common_oflag", "oflag", OFLAG, &mut o.oflag, 1, |n| {
+                COMMON_OFLAG.contains(&n)
+            });
+        });
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("status=").strong());
             for (s, name, help) in [
                 (
                     Status::Progress,
@@ -898,9 +922,63 @@ impl App {
                 }
             }
         });
+
         ui.add_space(6.0);
         ui.label(RichText::new("Command").strong());
         ui.add(egui::Label::new(RichText::new(self.preview()).monospace()).selectable(true));
+    }
+
+    fn ui_dd_options(&mut self, ui: &mut egui::Ui) {
+        ui.label(
+            RichText::new("Everything else dd supports. Hover over an option for its description.")
+                .small()
+                .weak(),
+        );
+        let o = &mut self.opts;
+        egui::Grid::new("dd_nums")
+            .num_columns(2)
+            .spacing([14.0, 5.0])
+            .show(ui, |ui| {
+                Self::num_row(
+                    ui,
+                    "ibs",
+                    "read up to BYTES bytes at a time (default: 512); ignored when bs is set",
+                    &mut o.ibs,
+                );
+                ui.end_row();
+                Self::num_row(
+                    ui,
+                    "obs",
+                    "write BYTES bytes at a time (default: 512); ignored when bs is set",
+                    &mut o.obs,
+                );
+                ui.end_row();
+                Self::num_row(
+                    ui,
+                    "cbs",
+                    "convert BYTES bytes at a time (for conv=block/unblock)",
+                    &mut o.cbs,
+                );
+                ui.end_row();
+            });
+
+        ui.add_space(6.0);
+        ui.label(RichText::new("conv=").strong());
+        if let Some((i, on)) = Self::flag_grid(ui, "dd_conv", "conv", CONV, &mut o.conv, 4, |n| {
+            !COMMON_CONV.contains(&n)
+        }) {
+            o.after_conv_change(i, on);
+        }
+        ui.add_space(4.0);
+        ui.label(RichText::new("iflag=").strong());
+        Self::flag_grid(ui, "dd_iflag", "iflag", IFLAG, &mut o.iflag, 4, |n| {
+            !COMMON_IFLAG.contains(&n)
+        });
+        ui.add_space(4.0);
+        ui.label(RichText::new("oflag=").strong());
+        Self::flag_grid(ui, "dd_oflag", "oflag", OFLAG, &mut o.oflag, 4, |n| {
+            !COMMON_OFLAG.contains(&n)
+        });
     }
 
     fn ui_status(&mut self, ui: &mut egui::Ui, errs: &[String], warns: &[String]) {

@@ -337,6 +337,13 @@ impl DdOptions {
         if self.bs.on && (self.ibs.on || self.obs.on) {
             r.warnings.push("ibs/obs are ignored when bs is set".into());
         }
+        if self.conv_on("noerror") {
+            if self.conv_on("sync") {
+                r.warnings.push("conv=noerror hides read errors and the copy may be damaged; for a failing drive ddrescue is safer".into());
+            } else {
+                r.warnings.push("conv=noerror without conv=sync shifts the data after a read error; add sync, or use ddrescue for a failing drive".into());
+            }
+        }
         if self.status != Status::Progress {
             r.warnings
                 .push("status=progress is off: the progress bar will not move".into());
@@ -498,6 +505,20 @@ mod tests {
             .iter()
             .any(|s| s.starts_with("conv=") || s.starts_with("oflag=")));
         assert_eq!(notes.len(), 2);
+    }
+
+    #[test]
+    fn noerror_warns() {
+        let mut o = DdOptions::new();
+        assert!(o.validate().warnings.is_empty());
+        o.conv[find(CONV, "noerror")] = true;
+        assert!(o
+            .validate()
+            .warnings
+            .iter()
+            .any(|w| w.contains("without conv=sync")));
+        o.conv[find(CONV, "sync")] = true;
+        assert!(o.validate().warnings.iter().any(|w| w.contains("ddrescue")));
     }
 
     #[test]
