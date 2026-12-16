@@ -210,7 +210,7 @@ fn guard_target(target: &str, unmount: bool) -> Result<(), String> {
         ));
     }
     // Deepest mount points first so nested mounts come off cleanly.
-    mounted.sort_by(|a, b| b.1.len().cmp(&a.1.len()));
+    mounted.sort_by_key(|m| std::cmp::Reverse(m.1.len()));
     for (_, mp) in mounted {
         stage(format!("Unmounting {mp}"));
         let out = Command::new("umount")
