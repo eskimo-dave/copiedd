@@ -12,7 +12,11 @@ permissions:
   contents: write
 
 jobs:
+  tests:
+    uses: ./.github/workflows/test.yml
+
   deb:
+    needs: tests
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v7

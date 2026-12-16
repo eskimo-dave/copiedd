@@ -1,0 +1,127 @@
+name: Tests
+
+# Heavier validation than ci.yml: real block devices, the real GUI, and the real .deb.
+#   loopback    - drives the worker against loop devices (write/backup/restore/clone/verify/cancel/safety)
+#   gui-smoke   - starts the GUI under a virtual display and checks it renders
+#   package     - builds the .deb
+#   install     - installs the .deb on Debian 12/13 and Ubuntu 22.04/24.04, then removes it
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  workflow_call: # lets release.yml run these before it publishes anything
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  loopback:
+    name: Loop-device integration tests
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libxkbcommon-dev libwayland-dev libx11-dev \
+            jq gzip xz-utils zstd bzip2 e2fsprogs
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Check that loop devices work on this runner
+        run: |
+          truncate -s 1M /tmp/probe.img
+          dev=$(sudo losetup --find --show /tmp/probe.img)
+          echo "attached $dev"
+          sudo losetup -d "$dev"
+      - name: Run the loop-device tests (as root)
+        run: ./scripts/run-loop-tests.sh
+
+  gui-smoke:
+    name: GUI smoke test
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libxkbcommon-dev libwayland-dev libx11-dev \
+            xvfb xdotool imagemagick libgl1-mesa-dri libegl1 \
+            libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2 libxinerama1
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --locked
+      - run: ./scripts/gui-smoke.sh target/debug/copiedd gui-smoke
+      - name: Upload screenshot and logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: gui-smoke
+          path: gui-smoke/
+          if-no-files-found: ignore
+
+  package:
+    name: Build .deb
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libxkbcommon-dev libwayland-dev libx11-dev lintian
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo install cargo-deb --locked
+      - run: cargo deb --locked
+      - name: Inspect package
+        run: |
+          deb=$(ls target/debian/*.deb)
+          dpkg-deb --info "$deb"
+          dpkg-deb --contents "$deb"
+      - name: Lintian (informational)
+        run: lintian target/debian/*.deb || true
+      - uses: actions/upload-artifact@v7
+        with:
+          name: deb
+          path: target/debian/*.deb
+          if-no-files-found: error
+
+  install:
+    name: Install on ${{ matrix.image }}
+    needs: package
+    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["debian:12", "debian:13", "ubuntu:22.04", "ubuntu:24.04"]
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: deb
+          path: pkg
+      - name: Install, check and remove the package
+        run: |
+          docker run --rm -v "$PWD/pkg:/pkg:ro" "${{ matrix.image }}" bash -euxc '
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get update
+            apt-get install -y --no-install-recommends /pkg/*.deb
+            copiedd --version
+            if ldd /usr/bin/copiedd | grep -q "not found"; then
+              echo "missing shared libraries:"; ldd /usr/bin/copiedd | grep "not found"; exit 1
+            fi
+            test -f /usr/share/polkit-1/actions/org.copiedd.policy
+            test -f /usr/share/applications/copiedd.desktop
+            test -x /usr/bin/pkexec
+            # The worker must answer garbage with a clean JSON failure, not hang or crash.
+            out=$(echo "not json" | copiedd --worker || true)
+            echo "worker said: $out"
+            echo "$out" | grep -q "\"ok\":false"
+            apt-get remove -y copiedd
+            test ! -e /usr/bin/copiedd
+          '

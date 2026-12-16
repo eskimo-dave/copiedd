@@ -134,6 +134,7 @@ pub struct Report {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct DdOptions {
     pub bs: NumOpt,
     pub ibs: NumOpt,
